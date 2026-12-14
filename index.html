@@ -1,0 +1,1839 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VRM 摄像头口型 / 身体捕捉 / 动作穿模测试器</title>
+  <style>
+    :root {
+      --bg: #14161a;
+      --panel: #1e2128;
+      --panel-hover: #272b34;
+      --border: #313642;
+      --text: #e8ecf2;
+      --muted: #939ba8;
+      --accent: #5b8cff;
+      --accent-hover: #759eff;
+      --warn: #f5a623;
+      --danger: #ff5e6c;
+      --ok: #3dd68c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      overflow: hidden;
+      display: flex;
+      height: 100vh;
+      width: 100vw;
+    }
+    #viewport {
+      width: 100vw;
+      height: 100vh;
+      position: relative;
+      overflow: hidden;
+    }
+    canvas { display: block; width: 100%; height: 100%; }
+
+    /* Top toolbar */
+    #topbar {
+      position: absolute;
+      top: 12px;
+      left: 50px;
+      right: 12px;
+      display: flex;
+      gap: 7px;
+      flex-wrap: wrap;
+      align-items: center;
+      pointer-events: none;
+      z-index: 10;
+      transition: transform 0.22s ease, opacity 0.22s ease;
+    }
+    #topbar.collapsed {
+      transform: translateY(-130%);
+      opacity: 0;
+      pointer-events: none;
+    }
+    #topbar.collapsed * { pointer-events: none !important; }
+
+    /* Collapse arrow toggles */
+    .collapse-arrow {
+      position: absolute;
+      z-index: 18;
+      background: rgba(30, 33, 40, 0.85);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      color: var(--text);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      user-select: none;
+      transition: background 0.15s, opacity 0.2s, border-color 0.15s;
+    }
+    .collapse-arrow:hover {
+      background: var(--panel-hover);
+      border-color: var(--accent);
+      opacity: 1 !important;
+    }
+    .collapse-arrow.is-collapsed { opacity: 0.42; }
+    #btn-toggle-top {
+      top: 12px;
+      left: 12px;
+      width: 31px;
+      height: 31px;
+      border-radius: 8px;
+    }
+    #btn-toggle-sidebar {
+      position: fixed;
+      top: 50%;
+      right: min(390px, 86vw);
+      transform: translateY(-50%);
+      width: 22px;
+      height: 56px;
+      border-radius: 8px 0 0 8px;
+      border-right: none;
+      transition: right 0.22s ease, background 0.15s, opacity 0.2s, border-color 0.15s;
+    }
+    #btn-toggle-sidebar.is-collapsed { right: 0; }
+    .pill, .btn {
+      pointer-events: auto;
+      background: rgba(30, 33, 40, 0.9);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 11px;
+      border-radius: 8px;
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .btn {
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+      user-select: none;
+    }
+    .btn:hover { background: var(--panel-hover); border-color: #485063; }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    .btn.primary:hover { background: var(--accent-hover); }
+    .btn.ok { background: rgba(61, 214, 140, 0.2); border-color: var(--ok); color: var(--ok); font-weight: 600; }
+    .btn.danger { background: rgba(255, 94, 108, 0.2); border-color: var(--danger); color: var(--danger); font-weight: 600; }
+    .btn.active { border-color: var(--accent); color: #9ab8ff; background: rgba(91, 140, 255, 0.18); }
+
+    /* Floating webcam preview */
+    #cam-preview-wrap {
+      position: absolute;
+      bottom: 14px;
+      left: 14px;
+      width: 248px;
+      background: rgba(20, 22, 26, 0.92);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      z-index: 12;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.45);
+      display: none;
+    }
+    #cam-preview-wrap.visible { display: block; }
+    .cam-stage { position: relative; width: 100%; background: #000; }
+    #webcam-video {
+      width: 100%;
+      display: block;
+      transform: scaleX(-1);
+    }
+    #webcam-video.no-mirror { transform: none; }
+    #pose-overlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      transform: scaleX(-1);
+    }
+    #pose-overlay.no-mirror { transform: none; }
+    .cam-caption {
+      font-size: 11px;
+      color: var(--muted);
+      padding: 5px 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Drop overlay */
+    #drop-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(16, 18, 23, 0.84);
+      backdrop-filter: blur(6px);
+      z-index: 20;
+      transition: opacity 0.2s;
+    }
+    #drop-overlay.hidden { opacity: 0; pointer-events: none; }
+    .drop-card {
+      max-width: 510px;
+      background: var(--panel);
+      border: 2px dashed #4a5368;
+      border-radius: 16px;
+      padding: 28px 26px;
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.45);
+    }
+    .drop-card h2 { margin: 0 0 10px; font-size: 19px; }
+    .drop-card p { margin: 6px 0; font-size: 13px; color: var(--muted); line-height: 1.6; }
+    .warn-box {
+      display: none;
+      margin: 12px 0;
+      padding: 10px 12px;
+      background: rgba(245, 166, 35, 0.14);
+      border: 1px solid rgba(245, 166, 35, 0.45);
+      border-radius: 8px;
+      color: #ffd38a;
+      font-size: 12px;
+      text-align: left;
+      line-height: 1.55;
+    }
+    .warn-box code {
+      display: block;
+      margin-top: 6px;
+      padding: 6px 8px;
+      background: #14161b;
+      border-radius: 6px;
+      color: #cfe0ff;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      word-break: break-all;
+    }
+
+    /* Right sidebar with tabs (floating overlay drawer — collapsing never resizes or shifts the 3D viewport) */
+    #sidebar {
+      position: fixed;
+      top: 0;
+      right: 0;
+      width: min(390px, 86vw);
+      height: 100vh;
+      background: rgba(30, 33, 40, 0.96);
+      backdrop-filter: blur(10px);
+      border-left: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      z-index: 16;
+      overflow: hidden;
+      transform: translateX(0);
+      transition: transform 0.22s ease;
+    }
+    #sidebar.collapsed {
+      transform: translateX(100%);
+      pointer-events: none;
+    }
+    .tabs {
+      display: flex;
+      border-bottom: 1px solid var(--border);
+      background: #181a20;
+    }
+    .tab {
+      flex: 1;
+      text-align: center;
+      padding: 11px 6px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+      cursor: pointer;
+      border-bottom: 2px solid transparent;
+      transition: color 0.15s, border-color 0.15s;
+    }
+    .tab:hover { color: var(--text); }
+    .tab.active { color: #fff; border-bottom-color: var(--accent); background: var(--panel); }
+
+    .tab-content {
+      flex: 1;
+      overflow-y: auto;
+      padding: 13px 14px;
+      display: none;
+    }
+    .tab-content.active { display: block; }
+
+    .section-title {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      color: var(--muted);
+      margin: 13px 0 7px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .section-title:first-child { margin-top: 2px; }
+    .card {
+      background: #171920;
+      border: 1px solid #282c37;
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+    }
+    .hint { font-size: 11.5px; color: var(--muted); line-height: 1.5; margin-bottom: 8px; }
+
+    .toggle-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .toggle-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      background: #1d2029;
+      border: 1px solid #2c3140;
+      border-radius: 7px;
+      padding: 6px 8px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .toggle-item input { accent-color: var(--accent); cursor: pointer; }
+
+    .calib-row {
+      display: flex;
+      gap: 6px;
+      margin-top: 8px;
+      flex-wrap: wrap;
+    }
+    .calib-row .btn { flex: 1; justify-content: center; padding: 6px 8px; font-size: 11.5px; }
+
+    .slider-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 5px 0;
+      font-size: 12px;
+    }
+    .slider-label { width: 76px; color: var(--muted); }
+    .slider-val { width: 42px; text-align: right; font-family: monospace; color: #b7c4db; font-size: 11.5px; }
+    input[type="range"] { flex: 1; accent-color: var(--accent); cursor: pointer; margin: 0; }
+
+    .meter-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 5px 0;
+      font-size: 12px;
+    }
+    .meter-name { width: 54px; font-weight: 700; font-family: monospace; color: #dce4f5; }
+    .meter-track {
+      flex: 1;
+      height: 9px;
+      background: #252934;
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .meter-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #5b8cff, #3dd68c);
+      border-radius: 99px;
+      transition: width 0.04s linear;
+    }
+    .meter-fill.eye { background: linear-gradient(90deg, #a77bff, #5b8cff); }
+    .meter-val { width: 38px; text-align: right; font-family: monospace; font-size: 11.5px; color: #b7c4db; }
+    .badge {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .badge.ok { background: rgba(61, 214, 140, 0.16); color: var(--ok); }
+    .badge.warn { background: rgba(245, 166, 35, 0.16); color: var(--warn); }
+    .badge.info { background: rgba(91, 140, 255, 0.16); color: #95b5ff; }
+
+    .test-vowels {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 5px;
+      margin-top: 6px;
+    }
+    .test-vowels .btn { justify-content: center; padding: 5px 4px; font-weight: 700; font-family: monospace; }
+
+    .motion-group-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: #8892a4;
+      margin: 8px 0 5px;
+    }
+    .motion-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .motion-grid .btn { justify-content: center; padding: 7px 8px; font-size: 11.5px; }
+  </style>
+
+  <script>
+    // Multi-CDN mirror bootstrap (fixes Windows / Mainland China cdn.jsdelivr.net timeouts)
+    window.__CDN_BASES__ = [
+      'https://cdn.jsdelivr.net/npm',
+      'https://fastly.jsdelivr.net/npm',
+      'https://gcore.jsdelivr.net/npm',
+      'https://unpkg.com'
+    ];
+    (function () {
+      const params = new URLSearchParams(location.search);
+      const idx = Math.max(0, Math.min(window.__CDN_BASES__.length - 1, Number(params.get('cdn') || 0) || 0));
+      window.__CDN_IDX__ = idx;
+      window.__CDN_BASE__ = window.__CDN_BASES__[idx];
+      const im = document.createElement('script');
+      im.type = 'importmap';
+      im.textContent = JSON.stringify({
+        imports: {
+          'three': window.__CDN_BASE__ + '/three@0.169.0/build/three.module.js',
+          'three/addons/': window.__CDN_BASE__ + '/three@0.169.0/examples/jsm/',
+          '@pixiv/three-vrm': window.__CDN_BASE__ + '/@pixiv/three-vrm@3.3.0/lib/three-vrm.module.min.js'
+        }
+      });
+      document.currentScript.after(im);
+    })();
+  </script>
+</head>
+<body>
+  <div id="viewport">
+    <button class="collapse-arrow" id="btn-toggle-top" title="折叠 / 展开顶部工具栏">▲</button>
+    <button class="collapse-arrow" id="btn-toggle-sidebar" title="折叠 / 展开右侧面板">▶</button>
+    <div id="topbar">
+      <label class="btn primary" for="file-input">📂 加载 .vrm 模型</label>
+      <input id="file-input" type="file" style="display:none" />
+      <button class="btn ok" id="btn-cam">📷 开启摄像头追踪</button>
+      <button class="btn" id="btn-reset-all-motions">⏹️ 重置所有动作</button>
+      <button class="btn" id="btn-reset-cam">🔄 重置视角</button>
+      <button class="btn" id="btn-skel">🦴 骨骼线框</button>
+      <button class="btn" id="btn-wire">🕸️ 网格线框</button>
+      <button class="btn active" id="btn-grid">⊞ 地面网格</button>
+      <button class="btn" id="btn-bg">🎨 背景</button>
+      <span class="pill" id="status-pill">正在初始化 3D 引擎...</span>
+    </div>
+
+    <div id="cam-preview-wrap">
+      <div class="cam-stage">
+        <video id="webcam-video" autoplay playsinline muted></video>
+        <canvas id="pose-overlay"></canvas>
+      </div>
+      <div class="cam-caption">
+        <span id="track-fps">追踪未启动</span>
+        <span id="face-state" class="badge warn">未检测到人脸</span>
+      </div>
+    </div>
+
+    <div id="drop-overlay">
+      <div class="drop-card">
+        <h2>VRM 摄像头口型 / 身体捕捉 / 动作测试器</h2>
+        <p>本地运行 MediaPipe 面部 + 身体姿态识别 · 支持线性静止眼睛校准（保留半眯眼）、可选全身/上半身捕捉、以及预设穿模测试动作</p>
+        <div class="warn-box" id="file-proto-warn">
+          ⚠️ 检测到当前页面不在安全上下文（如 <code>file://</code> 或手机管理器 <code>content://</code> 直接打开）：预览 <code>.vrm</code> 可用，但浏览器会阻止<b>调用摄像头</b>或动态加载 AI 模型。请通过 <b><code>http://localhost</code></b> 或 <b><code>https://</code></b> 打开：
+          <code>Windows: python -m http.server 8765  |  Mac: python3 -m http.server 8765</code>
+          然后访问：<code>http://localhost:8765/VRM摄像头口型测试器.html</code>
+        </div>
+        <div class="warn-box" id="boot-err-box" style="border-color:rgba(255,94,108,0.55);background:rgba(255,94,108,0.14);color:#ffb4bc;"></div>
+        <p style="color:#d6def0;font-weight:500;margin-top:12px;">把 <code>.vrm</code> 文件拖进此窗口，或点击下方按钮加载：</p>
+        <div style="margin-top:12px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+          <label class="btn primary" for="file-input">📂 选择 .vrm 模型文件</label>
+          <button class="btn" id="btn-switch-cdn" type="button">🌐 切换引擎线路</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <aside id="sidebar">
+    <div class="tabs">
+      <div class="tab active" data-tab="tab-track">📷 面捕 / 身体捕捉</div>
+      <div class="tab" data-tab="tab-motion">🎬 预设动作 / 穿模检查</div>
+    </div>
+
+    <!-- TAB 1: FACE & BODY TRACKING -->
+    <div class="tab-content active" id="tab-track">
+      <div class="section-title">
+        <span>🎛️ 追踪模块开关</span>
+        <span class="badge info" id="vrm-ver-badge">未加载模型</span>
+      </div>
+      <div class="card">
+        <div class="toggle-grid">
+          <label class="toggle-item"><input type="checkbox" id="chk-mouth" checked /> 👄 口型 (5元音)</label>
+          <label class="toggle-item"><input type="checkbox" id="chk-blink" checked /> 😉 眨眼同步</label>
+          <label class="toggle-item"><input type="checkbox" id="chk-gaze" checked /> 👀 视线跟随</label>
+          <label class="toggle-item"><input type="checkbox" id="chk-head" checked /> 🗣️ 头部转动</label>
+          <label class="toggle-item"><input type="checkbox" id="chk-body" /> 🧍 身体姿态捕捉</label>
+          <label class="toggle-item"><input type="checkbox" id="chk-mirror" checked /> 🪞 画面镜像</label>
+          <label class="toggle-item" style="grid-column:span 2;"><input type="checkbox" id="chk-norm" checked /> 🛡️ 防口型叠加爆炸（总权重 ≤ 1.0）</label>
+        </div>
+        <div class="hint" id="body-status-hint" style="margin:7px 0 0;display:none;">
+          🧍 身体捕捉已开启：优先追踪肩/肘/手/躯干（下肢在画面内可见时同步追踪）；开启身体捕捉时将自动接管骨骼，覆盖预设动作。
+        </div>
+      </div>
+
+      <div class="section-title">
+        <span>🎯 静止基线校准（线性保留半眯眼）</span>
+      </div>
+      <div class="card">
+        <div class="hint">
+          自然睁眼、闭嘴看屏幕时点击校准：<b>眼睛采用纯线性映射</b>（无死区、无非线性曲线），睁眼归 0 且完整保留半眯眼过渡。
+        </div>
+        <div class="calib-row">
+          <button class="btn primary" id="btn-calib-eye">👁️ 校准静止眼睛</button>
+          <button class="btn" id="btn-calib-mouth">👄 校准闭嘴</button>
+          <button class="btn" id="btn-calib-body">🧍 校准端正坐姿</button>
+        </div>
+        <div class="calib-row" style="margin-top:6px;">
+          <button class="btn ok" id="btn-calib-all">✨ 一键全校准 (眼+嘴+坐姿)</button>
+          <button class="btn" id="btn-calib-reset" style="flex:0 0 auto;">重置</button>
+        </div>
+        <div style="margin-top:8px;">
+          <div class="meter-row" id="eye-meter-l"><span class="meter-name">blinkL</span><div class="meter-track"><div class="meter-fill eye"></div></div><span class="meter-val">0.00</span></div>
+          <div class="meter-row" id="eye-meter-r"><span class="meter-name">blinkR</span><div class="meter-track"><div class="meter-fill eye"></div></div><span class="meter-val">0.00</span></div>
+        </div>
+        <div class="hint" id="eye-calib-info" style="margin:5px 0 0;">
+          当前眼睛基线：L = 0.00, R = 0.00（原始眨眼值：L = 0.00, R = 0.00）
+        </div>
+      </div>
+
+      <div class="section-title">
+        <span>⚙️ 灵敏度与平滑参数</span>
+      </div>
+      <div class="card">
+        <div class="slider-row">
+          <span class="slider-label">口型灵敏度</span>
+          <input type="range" id="sl-gain" min="50" max="220" value="125" />
+          <span class="slider-val" id="val-gain">1.25x</span>
+        </div>
+        <div class="slider-row">
+          <span class="slider-label">响应平滑度</span>
+          <input type="range" id="sl-smooth" min="10" max="90" value="45" />
+          <span class="slider-val" id="val-smooth">0.45</span>
+        </div>
+        <div class="slider-row">
+          <span class="slider-label">闭嘴死区</span>
+          <input type="range" id="sl-deadzone" min="0" max="25" value="6" />
+          <span class="slider-val" id="val-deadzone">0.06</span>
+        </div>
+        <div class="slider-row">
+          <span class="slider-label">转头幅度</span>
+          <input type="range" id="sl-head" min="0" max="150" value="80" />
+          <span class="slider-val" id="val-head">80%</span>
+        </div>
+      </div>
+
+      <div class="section-title">
+        <span>🗣️ 实时 VRM 5 元音输出</span>
+        <span style="font-size:11px;color:var(--muted);">按住下方可手动试音</span>
+      </div>
+      <div class="card">
+        <div id="vowel-meters">
+          <div class="meter-row" data-v="aa"><span class="meter-name">aa</span><div class="meter-track"><div class="meter-fill"></div></div><span class="meter-val">0.00</span><span class="badge warn">未加载</span></div>
+          <div class="meter-row" data-v="ih"><span class="meter-name">ih</span><div class="meter-track"><div class="meter-fill"></div></div><span class="meter-val">0.00</span><span class="badge warn">未加载</span></div>
+          <div class="meter-row" data-v="ou"><span class="meter-name">ou</span><div class="meter-track"><div class="meter-fill"></div></div><span class="meter-val">0.00</span><span class="badge warn">未加载</span></div>
+          <div class="meter-row" data-v="ee"><span class="meter-name">ee</span><div class="meter-track"><div class="meter-fill"></div></div><span class="meter-val">0.00</span><span class="badge warn">未加载</span></div>
+          <div class="meter-row" data-v="oh"><span class="meter-name">oh</span><div class="meter-track"><div class="meter-fill"></div></div><span class="meter-val">0.00</span><span class="badge warn">未加载</span></div>
+        </div>
+        <div class="test-vowels" id="manual-vowels">
+          <button class="btn" data-v="aa">aa</button>
+          <button class="btn" data-v="ih">ih</button>
+          <button class="btn" data-v="ou">ou</button>
+          <button class="btn" data-v="ee">ee</button>
+          <button class="btn" data-v="oh">oh</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: PRESET MOTIONS & CLIPPING CHECK -->
+    <div class="tab-content" id="tab-motion">
+      <div class="section-title">
+        <span>🎬 预设动作（支持与面捕同时运行）</span>
+      </div>
+      <div class="hint">
+        可一边播放预设动作、一边转动视角或叠加摄像头口型/眨眼，重点检查肩腋、裙摆、坐趴与头发物理穿模（若开启“身体姿态捕捉”，点击预设动作会自动切回预设模式）。
+      </div>
+
+      <div id="motion-buttons">
+        <div class="motion-group-label">基础姿势</div>
+        <div class="motion-grid">
+          <button class="btn active" data-motion="relaxed">🧍 自然站姿</button>
+          <button class="btn" data-motion="tpose">✝️ T-Pose 静止</button>
+          <button class="btn" data-motion="idle">🌿 呼吸待机</button>
+          <button class="btn" data-motion="wave">👋 抬臂挥手</button>
+          <button class="btn" data-motion="walk">🚶 走路抬腿</button>
+          <button class="btn" data-motion="headshake">🎸 摇头点头</button>
+        </div>
+
+        <div class="motion-group-label">大幅度穿模检查姿态</div>
+        <div class="motion-grid">
+          <button class="btn" data-motion="scratch">🙆 挠头思考</button>
+          <button class="btn" data-motion="sit">🪑 坐姿晃腿</button>
+          <button class="btn" data-motion="prone">🛌 趴下撑头踢腿</button>
+          <button class="btn" data-motion="peek">👀 侧身探头张望</button>
+          <button class="btn" data-motion="bow">🙇 深鞠躬弯腰</button>
+          <button class="btn" data-motion="stretch">🤸 极限大幅体操</button>
+        </div>
+
+        <div class="motion-group-label">舞蹈与动态物理检查</div>
+        <div class="motion-grid">
+          <button class="btn" data-motion="jump">🦘 欢呼起跳</button>
+          <button class="btn" data-motion="dance_idol">💃 偶像元气舞</button>
+          <button class="btn" data-motion="dance_spin">🩰 芭蕾旋转舞</button>
+          <button class="btn" data-motion="dance_groove">🕺 摇摆街舞</button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px;">
+          <span style="font-size:12px;color:var(--muted);font-weight:600;">⏯️ 动作定格与幅度控制</span>
+          <div style="display:flex;gap:5px;">
+            <button class="btn" id="btn-pause-motion" style="padding:3px 9px;font-size:11.5px;">⏸️ 暂停定格</button>
+            <button class="btn" id="btn-reset-all-motions-2" style="padding:3px 9px;font-size:11.5px;">⏹️ 重置所有动作</button>
+          </div>
+        </div>
+        <div class="slider-row">
+          <span class="slider-label">播放速度</span>
+          <input type="range" id="motion-speed" min="10" max="200" value="100" />
+          <span class="slider-val" id="motion-speed-val">1.0x</span>
+        </div>
+        <div class="slider-row">
+          <span class="slider-label">动作幅度</span>
+          <input type="range" id="motion-amp" min="30" max="150" value="100" />
+          <span class="slider-val" id="motion-amp-val">100%</span>
+        </div>
+      </div>
+
+      <div class="section-title">
+        <span>👁️ 眼部半眯眼快速滑块（配合动作查穿模）</span>
+        <button class="btn" id="btn-clear-manual-blink" style="padding:2px 8px;font-size:11px;">恢复自动</button>
+      </div>
+      <div class="card">
+        <div class="hint">拖动此滑块可把双眼固定在任意半眯眼进度（如 <code>0.35</code> / <code>0.50</code>），方便暂停检查眨眼与视线穿模。</div>
+        <div class="slider-row">
+          <span class="slider-label">手动眨眼</span>
+          <input type="range" id="sl-manual-blink" min="0" max="100" value="0" />
+          <span class="slider-val" id="val-manual-blink">自动</span>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <script>
+    // Non-module watchdog: catches CDN failures / offline errors on Windows so file loading never fails silently
+    (function () {
+      if (location.protocol === 'file:' || location.protocol === 'content:' || !window.isSecureContext) {
+        const w = document.getElementById('file-proto-warn');
+        if (w) w.style.display = 'block';
+      }
+      function switchCdn(nextIdx) {
+        const u = new URL(location.href);
+        u.searchParams.set('cdn', String(nextIdx % window.__CDN_BASES__.length));
+        location.href = u.toString();
+      }
+      const cdnBtn = document.getElementById('btn-switch-cdn');
+      if (cdnBtn) {
+        cdnBtn.textContent = '🌐 切换线路 (' + (window.__CDN_IDX__ + 1) + '/' + window.__CDN_BASES__.length + ')';
+        cdnBtn.addEventListener('click', function () { switchCdn(window.__CDN_IDX__ + 1); });
+      }
+      window.__SHOW_BOOT_ERR__ = function (msg) {
+        const box = document.getElementById('boot-err-box');
+        const pill = document.getElementById('status-pill');
+        if (box) { box.style.display = 'block'; box.innerHTML = '❌ ' + msg; }
+        if (pill) pill.textContent = '错误: ' + msg.replace(/<[^>]+>/g, '').slice(0, 60);
+      };
+      window.addEventListener('error', function (e) {
+        if (!window.__VRM_APP_READY__) {
+          window.__SHOW_BOOT_ERR__('脚本加载或初始化失败：' + (e.message || '请检查网络或点击“切换线路”'));
+        }
+      });
+      setTimeout(function () {
+        if (!window.__VRM_APP_READY__) {
+          const next = window.__CDN_IDX__ + 1;
+          if (next < window.__CDN_BASES__.length) {
+            const pill = document.getElementById('status-pill');
+            if (pill) pill.textContent = '当前线路超时，正在自动切换备用线路...';
+            switchCdn(next);
+          } else {
+            window.__SHOW_BOOT_ERR__(
+              '3D 引擎模块加载超时（已尝试全部 ' + window.__CDN_BASES__.length +
+              ' 条线路）。请检查 Windows 电脑网络连接，并推荐使用 Chrome / Edge 浏览器。'
+            );
+          }
+        }
+      }, 6500);
+    })();
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+
+    window.__VRM_APP_READY__ = true;
+
+    const viewport = document.getElementById('viewport');
+    const statusPill = document.getElementById('status-pill');
+    statusPill.textContent = '请先拖入 .vrm 模型';
+    const dropOverlay = document.getElementById('drop-overlay');
+    const videoEl = document.getElementById('webcam-video');
+    const poseCanvas = document.getElementById('pose-overlay');
+    const poseCtx = poseCanvas.getContext('2d');
+    const camWrap = document.getElementById('cam-preview-wrap');
+    const faceStateBadge = document.getElementById('face-state');
+    const trackFpsEl = document.getElementById('track-fps');
+
+    // --- THREE.JS SCENE ---
+    const scene = new THREE.Scene();
+    const bgColors = [0x1a1d24, 0x00b140, 0xdbe2ef];
+    let bgIdx = 0;
+    scene.background = new THREE.Color(bgColors[bgIdx]);
+    const gridHelper = new THREE.GridHelper(4, 16, 0x444c5e, 0x2a2f3a);
+    scene.add(gridHelper);
+
+    const camera = new THREE.PerspectiveCamera(28, viewport.clientWidth / viewport.clientHeight, 0.02, 50);
+    camera.position.set(0, 0.5, 1.8);
+
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    } catch (e) {
+      window.__SHOW_BOOT_ERR__?.('WebGL 初始化失败，请在 Chrome / Edge 设置中开启“硬件加速”：' + (e.message || e));
+      throw e;
+    }
+    renderer.setSize(viewport.clientWidth, viewport.clientHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    viewport.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.screenSpacePanning = true;
+    controls.target.set(0, 0.4, 0);
+    controls.update();
+
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.8);
+    dirLight.position.set(1.5, 2.5, 2.5);
+    scene.add(dirLight);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.85));
+
+    // --- STATE ---
+    let currentVrm = null;
+    let skelHelper = null;
+    let wireframeOn = false;
+    let restHipsPos = new THREE.Vector3();
+    let legUnit = 0.5;
+
+    let visionMod = null;
+    let visionFileset = null;
+    let faceLandmarker = null;
+    let poseLandmarker = null;
+    let poseLoading = false;
+    let webcamStream = null;
+    let trackingActive = false;
+    let lastVideoTime = -1;
+
+    let manualVowel = null;
+    let manualBlinkOverride = null; // null = auto, or 0..1
+
+    // Preset motion state
+    let activeMotion = 'relaxed';
+    let motionTime = 0;
+    let motionPaused = false;
+    let motionSpeed = 1.0;
+    let motionAmp = 1.0;
+
+    // Calibration baselines (mouth + eyes + neutral sitting posture/head!)
+    const baseline = {
+      jawOpen: 0, pucker: 0, funnel: 0, wide: 0,
+      eyeLeft: 0, eyeRight: 0,
+      headPitch: 0, headYaw: 0, headRoll: 0
+    };
+    const latestRaw = {
+      jawOpen: 0, pucker: 0, funnel: 0, wide: 0,
+      eyeLeft: 0, eyeRight: 0,
+      headPitch: 0, headYaw: 0, headRoll: 0
+    };
+    const bodyCalib = {
+      torsoInv: new THREE.Quaternion(),
+      calibrated: false
+    };
+    const latestRawTorsoQuat = new THREE.Quaternion();
+
+    const smoothed = {
+      aa: 0, ih: 0, ou: 0, ee: 0, oh: 0,
+      blinkLeft: 0, blinkRight: 0,
+      lookUp: 0, lookDown: 0, lookLeft: 0, lookRight: 0,
+      headPitch: 0, headYaw: 0, headRoll: 0
+    };
+
+    // Smoothed body tracking quaternions (in VRM 1.0 normalized space)
+    const bodyBones = [
+      'spine', 'chest',
+      'leftUpperArm', 'leftLowerArm',
+      'rightUpperArm', 'rightLowerArm',
+      'leftUpperLeg', 'leftLowerLeg',
+      'rightUpperLeg', 'rightLowerLeg'
+    ];
+    const bodyQuats = {};
+    for (const b of bodyBones) bodyQuats[b] = new THREE.Quaternion();
+
+    const loader = new GLTFLoader();
+    loader.register((parser) => new VRMLoaderPlugin(parser));
+
+    function resetPoseCompletely(vrm) {
+      if (!vrm?.humanoid) return;
+      vrm.humanoid.resetNormalizedPose();
+      const h = vrm.humanoid.getNormalizedBoneNode('hips');
+      if (h) h.position.copy(restHipsPos);
+    }
+
+    function frameModel(vrm, focusFullBody = false) {
+      const box = new THREE.Box3().setFromObject(vrm.scene);
+      if (box.isEmpty()) return;
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+
+      const target = center.clone();
+      if (!focusFullBody) {
+        const headNode = vrm.humanoid?.getNormalizedBoneNode('head');
+        if (headNode) {
+          headNode.getWorldPosition(target);
+          target.y += size.y * 0.03;
+        }
+      }
+      const dist = focusFullBody ? Math.max(size.y * 2.4, 0.7) : Math.max(size.y * 1.55, 0.5);
+      controls.target.copy(target);
+      camera.position.set(target.x, target.y + (focusFullBody ? size.y * 0.08 : 0), target.z + dist);
+      camera.near = Math.max(0.005, size.y * 0.01);
+      camera.far = Math.max(30, size.y * 30);
+      camera.updateProjectionMatrix();
+      controls.update();
+    }
+
+    function updateExpressionBadges(vrm) {
+      const em = vrm?.expressionManager;
+      document.querySelectorAll('#vowel-meters .meter-row').forEach((row) => {
+        const vName = row.dataset.v;
+        const badge = row.querySelector('.badge');
+        const ex = em?.getExpression(vName);
+        const bc = ex?._binds?.length ?? ex?.binds?.length ?? 0;
+        badge.className = bc > 0 ? 'badge ok' : 'badge warn';
+        badge.textContent = bc > 0 ? `已绑(${bc})` : '未绑定';
+      });
+    }
+
+    function setWireframe(flag) {
+      if (!currentVrm) return;
+      currentVrm.scene.traverse((o) => {
+        if (o.isMesh && o.material) {
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          mats.forEach((m) => { m.wireframe = flag; });
+        }
+      });
+    }
+
+    async function readFileAsArrayBuffer(file) {
+      if (typeof file.arrayBuffer === 'function') {
+        return await file.arrayBuffer();
+      }
+      return await new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(fr.result);
+        fr.onerror = () => reject(fr.error || new Error('读取文件失败'));
+        fr.readAsArrayBuffer(file);
+      });
+    }
+
+    async function loadVrmFile(file) {
+      statusPill.textContent = `正在读取 ${file.name} ...`;
+      try {
+        const buffer = await readFileAsArrayBuffer(file);
+        statusPill.textContent = `正在解析 ${file.name} ...`;
+        // Use loader.parse(ArrayBuffer) instead of blob URL fetch — avoids Windows Chrome/Edge file:// blob CORS blocks!
+        loader.parse(
+          buffer,
+          '',
+          (gltf) => {
+            const vrm = gltf.userData.vrm;
+            if (!vrm) {
+              const msg = `文件 ${file.name} 不包含有效的 VRM 0.x / 1.0 数据`;
+              statusPill.textContent = msg;
+              alert(msg);
+              return;
+            }
+            if (skelHelper) { scene.remove(skelHelper); skelHelper.dispose?.(); skelHelper = null; }
+            if (currentVrm) { scene.remove(currentVrm.scene); VRMUtils.deepDispose(currentVrm.scene); }
+
+            currentVrm = vrm;
+            try { VRMUtils.removeUnnecessaryVertices(gltf.scene); } catch (e) { console.warn('removeUnnecessaryVertices skipped:', e); }
+            try { VRMUtils.rotateVRM0(vrm); } catch (e) { console.warn('rotateVRM0 skipped:', e); }
+            scene.add(vrm.scene);
+            vrm.scene.updateMatrixWorld(true);
+
+            vrm.humanoid?.resetNormalizedPose();
+            const h = vrm.humanoid?.getNormalizedBoneNode('hips');
+            restHipsPos = h ? h.position.clone() : new THREE.Vector3();
+            const box = new THREE.Box3().setFromObject(vrm.scene);
+            const sz = new THREE.Vector3();
+            box.getSize(sz);
+            legUnit = Math.max(Math.abs(restHipsPos.y), sz.y * 0.42, 0.08);
+
+            skelHelper = new THREE.SkeletonHelper(vrm.scene);
+            skelHelper.visible = document.getElementById('btn-skel').classList.contains('active');
+            scene.add(skelHelper);
+            if (wireframeOn) setWireframe(true);
+
+            frameModel(vrm, false);
+            dropOverlay.classList.add('hidden');
+            const errBox = document.getElementById('boot-err-box');
+            if (errBox) errBox.style.display = 'none';
+            const ver = vrm.meta?.metaVersion === '0' ? 'VRM 0.x' : 'VRM 1.0';
+            document.getElementById('vrm-ver-badge').textContent = ver;
+            statusPill.textContent = `已加载: ${file.name} [${ver}]`;
+            updateExpressionBadges(vrm);
+          },
+          (err) => {
+            console.error(err);
+            const msg = `解析失败: ${err?.message || err}`;
+            statusPill.textContent = msg;
+            window.__SHOW_BOOT_ERR__?.(msg);
+            alert(msg);
+          }
+        );
+      } catch (err) {
+        console.error(err);
+        const msg = `读取失败: ${err?.message || err}`;
+        statusPill.textContent = msg;
+        window.__SHOW_BOOT_ERR__?.(msg);
+        alert(msg);
+      }
+    }
+
+    // --- MEDIAPIPE FACE + OPTIONAL POSE LANDMARKER ---
+    async function ensureVisionFileset() {
+      if (visionFileset) return visionFileset;
+      const bases = window.__CDN_BASES__ || ['https://cdn.jsdelivr.net/npm'];
+      const startIdx = window.__CDN_IDX__ || 0;
+      const ordered = [...bases.slice(startIdx), ...bases.slice(0, startIdx)];
+      let lastErr = null;
+      for (const base of ordered) {
+        try {
+          statusPill.textContent = `正在加载 MediaPipe 引擎 (${new URL(base).host})...`;
+          visionMod = await import(`${base}/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs`);
+          visionFileset = await visionMod.FilesetResolver.forVisionTasks(
+            `${base}/@mediapipe/tasks-vision@0.10.14/wasm`
+          );
+          return visionFileset;
+        } catch (err) {
+          console.warn(`MediaPipe load failed on ${base}:`, err);
+          lastErr = err;
+        }
+      }
+      throw new Error(
+        `所有 CDN 线路均无法加载 MediaPipe（${lastErr?.message || lastErr}）。\n` +
+        `如果是手机通过 MT管理器/文件管理器以 content:// 直接打开，Android Chrome 会拦截外部模块与摄像头，请改用本地服务器 http://localhost 或 https:// 网页地址打开，并确保网络可访问外网。`
+      );
+    }
+
+    async function initFaceLandmarker() {
+      if (faceLandmarker) return faceLandmarker;
+      statusPill.textContent = '正在加载 MediaPipe 面部识别模型 (首次约 3~8 秒)...';
+      const fileset = await ensureVisionFileset();
+      faceLandmarker = await visionMod.FaceLandmarker.createFromOptions(fileset, {
+        baseOptions: {
+          modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
+          delegate: 'GPU'
+        },
+        runningMode: 'VIDEO',
+        numFaces: 1,
+        outputFaceBlendshapes: true,
+        outputFacialTransformationMatrixes: true
+      });
+      return faceLandmarker;
+    }
+
+    async function initPoseLandmarker() {
+      if (poseLandmarker || poseLoading) return poseLandmarker;
+      poseLoading = true;
+      const prevStatus = statusPill.textContent;
+      statusPill.textContent = '正在加载 MediaPipe 身体姿态识别模型...';
+      try {
+        const fileset = await ensureVisionFileset();
+        poseLandmarker = await visionMod.PoseLandmarker.createFromOptions(fileset, {
+          baseOptions: {
+            modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
+            delegate: 'GPU'
+          },
+          runningMode: 'VIDEO',
+          numPoses: 1
+        });
+        statusPill.textContent = trackingActive ? '摄像头面捕 + 身体捕捉运行中' : prevStatus;
+      } catch (err) {
+        console.error(err);
+        alert('身体姿态识别模型加载失败：' + (err.message || err));
+        document.getElementById('chk-body').checked = false;
+        document.getElementById('body-status-hint').style.display = 'none';
+      } finally {
+        poseLoading = false;
+      }
+      return poseLandmarker;
+    }
+
+    async function toggleWebcam() {
+      const btn = document.getElementById('btn-cam');
+      if (trackingActive) {
+        trackingActive = false;
+        if (webcamStream) {
+          webcamStream.getTracks().forEach((t) => t.stop());
+          webcamStream = null;
+        }
+        videoEl.srcObject = null;
+        poseCtx.clearRect(0, 0, poseCanvas.width, poseCanvas.height);
+        camWrap.classList.remove('visible');
+        btn.className = 'btn ok';
+        btn.textContent = '📷 开启摄像头追踪';
+        statusPill.textContent = '摄像头已关闭';
+        return;
+      }
+
+      if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+        alert('当前页面不是安全上下文（如 file:// 或手机 MT管理器 content:// 直接打开），即使已授予 Chrome 相机权限也会被浏览器拦截。\n\n请改用 http://localhost 或 https:// 网址打开后再开启摄像头！');
+        return;
+      }
+
+      try {
+        btn.disabled = true;
+        btn.textContent = '⏳ 正在启动...';
+        await initFaceLandmarker();
+        if (document.getElementById('chk-body').checked) {
+          await initPoseLandmarker();
+        }
+        webcamStream = await navigator.mediaDevices.getUserMedia({
+          video: { width: 640, height: 480, facingMode: 'user' },
+          audio: false
+        });
+        videoEl.srcObject = webcamStream;
+        await videoEl.play();
+        poseCanvas.width = videoEl.videoWidth || 640;
+        poseCanvas.height = videoEl.videoHeight || 480;
+        camWrap.classList.add('visible');
+        trackingActive = true;
+        btn.className = 'btn danger';
+        btn.textContent = '⏹️ 关闭摄像头';
+        statusPill.textContent = document.getElementById('chk-body').checked
+          ? '摄像头面捕 + 身体捕捉运行中'
+          : '摄像头面捕运行中';
+      } catch (err) {
+        console.error(err);
+        alert('启动摄像头或加载识别模型失败：\n' + (err.message || err));
+        btn.className = 'btn ok';
+        btn.textContent = '📷 开启摄像头追踪';
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    // --- FACE BLENDSHAPES -> VRM (PURE LINEAR EYE CALIBRATION, NO DEADZONE / CURVE) ---
+    const clamp01 = (v) => Math.max(0, Math.min(1, v));
+
+    function computeFaceTargets(bsMap, headMat) {
+      const get = (name) => bsMap.get(name) ?? 0;
+
+      const gain = Number(document.getElementById('sl-gain').value) / 100;
+      const mouthDeadzone = Number(document.getElementById('sl-deadzone').value) / 100;
+      const normalizeSum = document.getElementById('chk-norm').checked;
+      const mirror = document.getElementById('chk-mirror').checked;
+
+      // Raw mouth features
+      const rawJaw = clamp01(get('jawOpen') - get('mouthClose') * 0.6);
+      const rawPucker = get('mouthPucker');
+      const rawFunnel = get('mouthFunnel');
+      const rawWide = clamp01(
+        0.45 * (get('mouthSmileLeft') + get('mouthSmileRight')) +
+        0.55 * (get('mouthStretchLeft') + get('mouthStretchRight'))
+      );
+
+      latestRaw.jawOpen = rawJaw;
+      latestRaw.pucker = rawPucker;
+      latestRaw.funnel = rawFunnel;
+      latestRaw.wide = rawWide;
+
+      // Raw eye blink features (stored in avatar left/right convention after mirror)
+      const rawEyeL = mirror ? get('eyeBlinkRight') : get('eyeBlinkLeft');
+      const rawEyeR = mirror ? get('eyeBlinkLeft') : get('eyeBlinkRight');
+      latestRaw.eyeLeft = rawEyeL;
+      latestRaw.eyeRight = rawEyeR;
+
+      // Mouth deadzone + calibration
+      const mDz = (v, base) => {
+        const d = Math.max(0, v - base - mouthDeadzone);
+        return clamp01(d / Math.max(0.15, 1 - mouthDeadzone));
+      };
+      const open = mDz(rawJaw, baseline.jawOpen);
+      const pucker = mDz(rawPucker, baseline.pucker);
+      const funnel = mDz(rawFunnel, baseline.funnel);
+      const wide = mDz(rawWide, baseline.wide);
+
+      let ou = clamp01(pucker * 1.45 * (1.0 - open * 0.5) * gain);
+      let oh = clamp01((funnel * 1.35 + pucker * 0.4) * clamp01(open * 2.1) * gain);
+      let ih = clamp01(wide * 1.15 * clamp01(1.0 - open * 0.85) * clamp01(1.0 - pucker * 1.2) * (open > 0.02 || wide > 0.12 ? 1 : 0) * gain);
+      let ee = clamp01(wide * 1.15 * clamp01(open * 2.0) * clamp01(1.0 - pucker * 1.2) * gain);
+      let aa = clamp01((open * 1.55 - oh * 0.55 - ee * 0.35 - ou * 0.5) * gain);
+
+      if (normalizeSum) {
+        const sum = aa + ih + ou + ee + oh;
+        if (sum > 1.0) {
+          const inv = 1.0 / sum;
+          aa *= inv; ih *= inv; ou *= inv; ee *= inv; oh *= inv;
+        }
+      }
+
+      // PURE LINEAR EYE CALIBRATION:
+      // No deadzone, no nonlinear gamma curve — resting open eye maps to 0.0, full closed (~0.72) maps to 1.0,
+      // preserving exact linear half-squint responsiveness!
+      const mapEyeLinear = (raw, base) => {
+        const span = Math.max(0.18, 0.72 - base);
+        return clamp01((raw - base) / span);
+      };
+      const blinkLeft = mapEyeLinear(rawEyeL, baseline.eyeLeft);
+      const blinkRight = mapEyeLinear(rawEyeR, baseline.eyeRight);
+
+      // Gaze
+      const lookUp = clamp01(0.5 * (get('eyeLookUpLeft') + get('eyeLookUpRight')) * 1.4);
+      const lookDown = clamp01(0.5 * (get('eyeLookDownLeft') + get('eyeLookDownRight')) * 1.4);
+      const rawLookL = clamp01(0.5 * (get('eyeLookOutLeft') + get('eyeLookInRight')) * 1.4);
+      const rawLookR = clamp01(0.5 * (get('eyeLookInLeft') + get('eyeLookOutRight')) * 1.4);
+      const lookLeft = mirror ? rawLookR : rawLookL;
+      const lookRight = mirror ? rawLookL : rawLookR;
+
+      // Head rotation (subtract calibrated neutral sitting baseline)
+      let headPitch = 0, headYaw = 0, headRoll = 0;
+      if (headMat?.data?.length === 16) {
+        const m = new THREE.Matrix4().fromArray(headMat.data);
+        const e = new THREE.Euler().setFromRotationMatrix(m, 'YXZ');
+        const rawPitch = e.x;
+        const rawYaw = mirror ? -e.y : e.y;
+        const rawRoll = mirror ? e.z : -e.z;
+        latestRaw.headPitch = rawPitch;
+        latestRaw.headYaw = rawYaw;
+        latestRaw.headRoll = rawRoll;
+        headPitch = THREE.MathUtils.clamp(rawPitch - baseline.headPitch, -0.55, 0.55);
+        headYaw = THREE.MathUtils.clamp(rawYaw - baseline.headYaw, -0.7, 0.7);
+        headRoll = THREE.MathUtils.clamp(rawRoll - baseline.headRoll, -0.45, 0.45);
+      }
+
+      return { aa, ih, ou, ee, oh, blinkLeft, blinkRight, lookUp, lookDown, lookLeft, lookRight, headPitch, headYaw, headRoll };
+    }
+
+    // --- BODY POSE LANDMARKS -> VRM 1.0 NORMALIZED QUATERNIONS ---
+    const VEC_UP = new THREE.Vector3(0, 1, 0);
+    const VEC_DOWN = new THREE.Vector3(0, -1, 0);
+    const VEC_LEFT = new THREE.Vector3(1, 0, 0);   // Avatar left (+X)
+    const VEC_RIGHT = new THREE.Vector3(-1, 0, 0); // Avatar right (-X)
+    const ID_QUAT = new THREE.Quaternion();
+
+    function solvePoseToBodyQuats(worldLms, imgLms, alpha) {
+      const mirror = document.getElementById('chk-mirror').checked;
+      // Convert MediaPipe world landmark to VRM 1.0 space (+X=avatar left, +Y=up, +Z=forward)
+      const pt = (idx) => {
+        const lm = worldLms[idx];
+        return new THREE.Vector3(mirror ? -lm.x : lm.x, -lm.y, -lm.z);
+      };
+      const vis = (idx) => worldLms[idx]?.visibility ?? 1.0;
+
+      // Pick landmark indices (swap left/right when mirroring so avatar mirrors your screen side!)
+      const L_SH = mirror ? 12 : 11, R_SH = mirror ? 11 : 12;
+      const L_EL = mirror ? 14 : 13, R_EL = mirror ? 13 : 14;
+      const L_WR = mirror ? 16 : 15, R_WR = mirror ? 15 : 16;
+      const L_HP = mirror ? 24 : 23, R_HP = mirror ? 23 : 24;
+      const L_KN = mirror ? 26 : 25, R_KN = mirror ? 25 : 26;
+      const L_AN = mirror ? 28 : 27, R_AN = mirror ? 27 : 28;
+
+      const pLSh = pt(L_SH), pRSh = pt(R_SH);
+      const pLHp = pt(L_HP), pRHp = pt(R_HP);
+
+      // 1) Torso orientation (spine + chest) with neutral-posture calibration
+      const shMid = pLSh.clone().add(pRSh).multiplyScalar(0.5);
+      const hpMid = pLHp.clone().add(pRHp).multiplyScalar(0.5);
+      const upDir = shMid.clone().sub(hpMid);
+      const hipsVisible = vis(L_HP) > 0.55 && vis(R_HP) > 0.55;
+      const torsoRawQuat = new THREE.Quaternion();
+      if (upDir.lengthSq() > 1e-4 && vis(L_SH) > 0.4 && vis(R_SH) > 0.4) {
+        upDir.normalize();
+        // When seated at a desk (hips out of frame), MediaPipe's estimated hip Z often biases forward — damp Z pitch
+        if (!hipsVisible) upDir.z *= 0.35;
+        upDir.z = THREE.MathUtils.clamp(upDir.z, -0.45, 0.45);
+        upDir.x = THREE.MathUtils.clamp(upDir.x, -0.45, 0.45);
+        upDir.normalize();
+        const tiltQ = new THREE.Quaternion().setFromUnitVectors(VEC_UP, upDir);
+        const shVec = pLSh.clone().sub(pRSh);
+        const yaw = THREE.MathUtils.clamp(Math.atan2(-shVec.z, Math.max(0.05, shVec.x)), -0.65, 0.65);
+        const yawQ = new THREE.Quaternion().setFromAxisAngle(VEC_UP, yaw);
+        torsoRawQuat.copy(yawQ).multiply(tiltQ);
+      }
+      latestRawTorsoQuat.copy(torsoRawQuat);
+      // Apply neutral sitting calibration: q_rel = q_rest^-1 * q_raw
+      const torsoQuat = bodyCalib.torsoInv.clone().multiply(torsoRawQuat);
+      const halfTorso = ID_QUAT.clone().slerp(torsoQuat, 0.5);
+      bodyQuats.spine.slerp(halfTorso, alpha);
+      bodyQuats.chest.slerp(halfTorso, alpha);
+
+      const torsoWorldQ = bodyQuats.spine.clone().multiply(bodyQuats.chest);
+      const invTorsoQ = torsoWorldQ.clone().invert();
+
+      // Helper for 2-segment limb chain
+      const solveChain = (p0, p1, p2, v1, v2, restDir, parentInvQ, upperKey, lowerKey) => {
+        if (v1 > 0.45) {
+          const dUpperWorld = p1.clone().sub(p0);
+          if (dUpperWorld.lengthSq() > 1e-4) {
+            const dUpperLocal = dUpperWorld.normalize().applyQuaternion(parentInvQ);
+            const qUpper = new THREE.Quaternion().setFromUnitVectors(restDir, dUpperLocal);
+            bodyQuats[upperKey].slerp(qUpper, alpha);
+          }
+        }
+        if (v2 > 0.45) {
+          const dLowerWorld = p2.clone().sub(p1);
+          if (dLowerWorld.lengthSq() > 1e-4) {
+            const upperWorldInv = bodyQuats[upperKey].clone().invert().multiply(parentInvQ);
+            const dLowerLocal = dLowerWorld.normalize().applyQuaternion(upperWorldInv);
+            const qLower = new THREE.Quaternion().setFromUnitVectors(restDir, dLowerLocal);
+            bodyQuats[lowerKey].slerp(qLower, alpha);
+          }
+        } else {
+          bodyQuats[lowerKey].slerp(ID_QUAT, alpha * 0.5);
+        }
+      };
+
+      // 2) Arms
+      solveChain(pLSh, pt(L_EL), pt(L_WR), vis(L_EL), vis(L_WR), VEC_LEFT, invTorsoQ, 'leftUpperArm', 'leftLowerArm');
+      solveChain(pRSh, pt(R_EL), pt(R_WR), vis(R_EL), vis(R_WR), VEC_RIGHT, invTorsoQ, 'rightUpperArm', 'rightLowerArm');
+
+      // 3) Legs (only when knees are clearly visible in frame, otherwise stay smoothly relaxed!)
+      if (vis(L_KN) > 0.65 && vis(R_KN) > 0.65) {
+        solveChain(pLHp, pt(L_KN), pt(L_AN), vis(L_KN), vis(L_AN), VEC_DOWN, ID_QUAT, 'leftUpperLeg', 'leftLowerLeg');
+        solveChain(pRHp, pt(R_KN), pt(R_AN), vis(R_KN), vis(R_AN), VEC_DOWN, ID_QUAT, 'rightUpperLeg', 'rightLowerLeg');
+      } else {
+        for (const k of ['leftUpperLeg', 'leftLowerLeg', 'rightUpperLeg', 'rightLowerLeg']) {
+          bodyQuats[k].slerp(ID_QUAT, alpha * 0.4);
+        }
+      }
+
+      // Draw lightweight skeleton preview on webcam overlay
+      if (imgLms) {
+        poseCtx.clearRect(0, 0, poseCanvas.width, poseCanvas.height);
+        const w = poseCanvas.width, h = poseCanvas.height;
+        const pairs = [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28]];
+        poseCtx.strokeStyle = 'rgba(61, 214, 140, 0.85)';
+        poseCtx.lineWidth = 3;
+        for (const [a, b] of pairs) {
+          if ((imgLms[a]?.visibility ?? 0) < 0.4 || (imgLms[b]?.visibility ?? 0) < 0.4) continue;
+          poseCtx.beginPath();
+          poseCtx.moveTo(imgLms[a].x * w, imgLms[a].y * h);
+          poseCtx.lineTo(imgLms[b].x * w, imgLms[b].y * h);
+          poseCtx.stroke();
+        }
+      }
+    }
+
+    function applyBodyQuatsToVrm(vrm) {
+      const isVrm0 = vrm.meta?.metaVersion === '0';
+      const applyQ = (name, q) => {
+        const node = vrm.humanoid?.getNormalizedBoneNode(name);
+        if (!node) return;
+        if (isVrm0) node.quaternion.set(-q.x, q.y, -q.z, q.w);
+        else node.quaternion.copy(q);
+      };
+      if (vrm.humanoid?.getNormalizedBoneNode('chest')) {
+        applyQ('spine', bodyQuats.spine);
+        applyQ('chest', bodyQuats.chest);
+      } else {
+        const full = bodyQuats.spine.clone().multiply(bodyQuats.chest);
+        applyQ('spine', full);
+      }
+      for (const b of ['leftUpperArm', 'leftLowerArm', 'rightUpperArm', 'rightLowerArm', 'leftUpperLeg', 'leftLowerLeg', 'rightUpperLeg', 'rightLowerLeg']) {
+        applyQ(b, bodyQuats[b]);
+      }
+    }
+
+    // --- PRESET MOTIONS FOR CLIPPING INSPECTION ---
+    function updateProceduralMotion(vrm, t) {
+      if (!vrm?.humanoid) return;
+      resetPoseCompletely(vrm);
+      if (activeMotion === 'tpose') return;
+
+      const s = vrm.meta?.metaVersion === '0' ? -1 : 1;
+      const a = motionAmp;
+      const B = (name) => vrm.humanoid.getNormalizedBoneNode(name);
+      const setRot = (name, x = 0, y = 0, z = 0) => {
+        const n = B(name);
+        if (n) n.rotation.set(s * x, y, s * z);
+      };
+      const setTorso = (x = 0, y = 0, z = 0) => {
+        if (B('chest')) {
+          setRot('spine', x * 0.52, y * 0.52, z * 0.52);
+          setRot('chest', x * 0.48, y * 0.48, z * 0.48);
+        } else {
+          setRot('spine', x, y, z);
+        }
+      };
+      const setHeadNeck = (x = 0, y = 0, z = 0) => {
+        if (B('neck')) {
+          setRot('neck', x * 0.35, y * 0.35, z * 0.35);
+          setRot('head', x * 0.65, y * 0.65, z * 0.65);
+        } else {
+          setRot('head', x, y, z);
+        }
+      };
+      const setHipsOffset = (dx = 0, dy = 0, dz = 0) => {
+        const h = B('hips');
+        if (h) h.position.set(restHipsPos.x + s * dx, restHipsPos.y + dy, restHipsPos.z + s * dz);
+      };
+
+      if (activeMotion === 'relaxed') {
+        setRot('leftUpperArm', 0, 0, -0.92);
+        setRot('rightUpperArm', 0, 0, 0.92);
+      } else if (activeMotion === 'idle') {
+        const breath = Math.sin(t * 2.2);
+        setTorso(0.03 * a * breath, 0, 0);
+        setHeadNeck(0.03 * a * Math.cos(t * 1.6), 0, 0.05 * a * Math.sin(t * 1.1));
+        setRot('leftUpperArm', 0, 0, -0.88 + 0.03 * a * breath);
+        setRot('rightUpperArm', 0, 0, 0.88 - 0.03 * a * breath);
+      } else if (activeMotion === 'wave') {
+        setRot('leftUpperArm', 0, 0, -0.95);
+        setRot('rightShoulder', 0, 0, -0.15);
+        setRot('rightUpperArm', 0.15, 0.15, -0.82);
+        setRot('rightLowerArm', 0, 0, -0.35 + 0.48 * a * Math.sin(t * 6.0));
+        setRot('rightHand', 0, 0, 0.25 * a * Math.sin(t * 6.0 + 0.5));
+        setHeadNeck(0, 0, -0.12 * a * Math.sin(t * 3.0));
+      } else if (activeMotion === 'walk') {
+        const w = t * 4.2, swing = Math.sin(w);
+        setHipsOffset(0, -legUnit * 0.04 * (1 - Math.abs(swing)), 0);
+        setRot('leftUpperLeg', -0.58 * a * swing, 0, 0);
+        setRot('rightUpperLeg', 0.58 * a * swing, 0, 0);
+        setRot('leftLowerLeg', Math.max(0, -swing) * 0.78 * a, 0, 0);
+        setRot('rightLowerLeg', Math.max(0, swing) * 0.78 * a, 0, 0);
+        setRot('leftUpperArm', 0.38 * a * swing, 0, -0.85);
+        setRot('rightUpperArm', -0.38 * a * swing, 0, 0.85);
+        setTorso(0.04, 0.10 * a * swing, 0);
+      } else if (activeMotion === 'headshake') {
+        setRot('leftUpperArm', 0, 0, -0.85);
+        setRot('rightUpperArm', 0, 0, 0.85);
+        setHeadNeck(0.32 * a * Math.sin(t * 2.7), 0.70 * a * Math.sin(t * 4.5), 0.35 * a * Math.cos(t * 3.2));
+        setTorso(0, 0, 0.14 * a * Math.cos(t * 3.2));
+      } else if (activeMotion === 'scratch') {
+        const scratchStroke = Math.sin(t * 9.5), sway = Math.sin(t * 1.8);
+        setHipsOffset(legUnit * 0.05 * sway, 0, 0);
+        setRot('hips', 0, -0.08 * sway, -0.05 * sway);
+        setTorso(0.06, -0.10 + 0.06 * sway, 0.10 * a + 0.05 * sway);
+        setHeadNeck(0.14 + 0.05 * a * Math.cos(t * 4.5), -0.16, 0.24 * a + 0.07 * a * Math.sin(t * 3.0));
+        setRot('rightShoulder', 0, 0, -0.22);
+        setRot('rightUpperArm', -0.15, 0.42, -0.98);
+        setRot('rightLowerArm', 0, 0.35, -1.92 + 0.24 * a * scratchStroke);
+        setRot('rightHand', 0, 0, -0.28 + 0.32 * a * scratchStroke);
+        setRot('leftShoulder', 0, 0, 0.06);
+        setRot('leftUpperArm', 0, -0.18, -0.78);
+        setRot('leftLowerArm', 0, -0.32, -1.48);
+        setRot('leftHand', 0, 0, 0.35);
+      } else if (activeMotion === 'sit') {
+        const kick = Math.sin(t * 3.1), breath = Math.sin(t * 2.0);
+        setHipsOffset(0, -legUnit * 0.44, -legUnit * 0.05);
+        setRot('hips', -0.10, 0, 0);
+        setTorso(0.14 + 0.04 * a * breath, 0.06 * a * Math.sin(t * 1.4), 0.05 * a * Math.sin(t * 1.6));
+        setHeadNeck(0.06 * a * Math.sin(t * 2.0), 0.22 * a * Math.sin(t * 1.25), 0.10 * a * Math.cos(t * 1.6));
+        setRot('leftUpperLeg', -1.46, 0.08, 0.14);
+        setRot('rightUpperLeg', -1.46, -0.08, -0.14);
+        setRot('leftLowerLeg', 1.32 + 0.32 * a * kick, 0, 0);
+        setRot('rightLowerLeg', 1.32 - 0.32 * a * kick, 0, 0);
+        setRot('leftUpperArm', -0.22, -0.38, -1.02 + 0.04 * breath);
+        setRot('leftLowerArm', 0, -0.58, -0.12);
+        setRot('rightUpperArm', -0.22, 0.38, 1.02 - 0.04 * breath);
+        setRot('rightLowerArm', 0, 0.58, 0.12);
+      } else if (activeMotion === 'prone') {
+        const kick = Math.sin(t * 4.0), bob = Math.sin(t * 2.1);
+        setHipsOffset(0, -legUnit * 0.80, -legUnit * 0.18);
+        setRot('hips', 1.44, 0, 0.05 * a * Math.sin(t * 2.0));
+        setTorso(-0.56 - 0.05 * a * bob, 0, 0.06 * a * Math.sin(t * 1.8));
+        setHeadNeck(-0.74 + 0.09 * a * bob, 0.18 * a * Math.sin(t * 1.2), 0.14 * a * Math.sin(t * 1.9));
+        setRot('leftUpperArm', 0, -1.12, 0.22);
+        setRot('leftLowerArm', 0, -1.15, -0.25);
+        setRot('rightUpperArm', 0, 1.12, -0.22);
+        setRot('rightLowerArm', 0, 1.15, 0.25);
+        setRot('leftUpperLeg', 0.06 + 0.08 * a * kick, 0, 0.12);
+        setRot('rightUpperLeg', 0.06 - 0.08 * a * kick, 0, -0.12);
+        setRot('leftLowerLeg', 0.92 + 0.52 * a * kick, 0, 0);
+        setRot('rightLowerLeg', 0.92 - 0.52 * a * kick, 0, 0);
+      } else if (activeMotion === 'peek') {
+        const peekDir = Math.tanh(Math.sin(t * 1.35) * 2.1), peekMag = Math.abs(peekDir);
+        setHipsOffset(peekDir * legUnit * 0.42 * a, -legUnit * 0.14 * peekMag, legUnit * 0.18 * peekMag * a);
+        setRot('hips', 0.12 * peekMag, -0.14 * peekDir * a, -0.26 * peekDir * a);
+        setTorso(0.30 * peekMag * a, -0.24 * peekDir * a, -0.34 * peekDir * a);
+        setHeadNeck(-0.18 * peekMag, -0.28 * peekDir * a + 0.16 * a * Math.sin(t * 3.6), -0.18 * peekDir * a);
+        setRot('leftUpperArm', -0.18 * peekMag, -0.78 * peekMag, -0.95 + 0.28 * peekMag);
+        setRot('leftLowerArm', 0, -1.25 * peekMag, -0.22 * peekMag);
+        setRot('rightUpperArm', -0.18 * peekMag, 0.78 * peekMag, 0.95 - 0.28 * peekMag);
+        setRot('rightLowerArm', 0, 1.25 * peekMag, 0.22 * peekMag);
+        setRot('leftUpperLeg', -0.38 * peekMag, 0, 0.24 * peekDir * a + 0.08);
+        setRot('leftLowerLeg', 0.58 * peekMag, 0, 0);
+        setRot('rightUpperLeg', -0.38 * peekMag, 0, 0.24 * peekDir * a - 0.08);
+        setRot('rightLowerLeg', 0.58 * peekMag, 0, 0);
+      } else if (activeMotion === 'bow') {
+        const b = Math.pow(0.5 - 0.5 * Math.cos(t * 1.8), 1.35) * Math.min(a, 1.25);
+        setHipsOffset(0, -legUnit * 0.10 * b, -legUnit * 0.14 * b);
+        setRot('hips', 0.48 * b, 0, 0);
+        setTorso(0.82 * b, 0, 0);
+        setHeadNeck(0.28 * b, 0, 0);
+        setRot('leftUpperLeg', -0.48 * b, 0, 0.04);
+        setRot('rightUpperLeg', -0.48 * b, 0, -0.04);
+        setRot('leftUpperArm', 0, -0.25 * b, -1.16);
+        setRot('rightUpperArm', 0, 0.25 * b, 1.16);
+      } else if (activeMotion === 'stretch') {
+        const p = Math.sin(t * 2.4);
+        setRot('leftUpperArm', 0, 0, 0.98 * a * p);
+        setRot('rightUpperArm', 0, 0, -0.98 * a * p);
+        setRot('leftLowerArm', 0, -0.65 * a * p, 0);
+        setRot('rightLowerArm', 0, 0.65 * a * p, 0);
+        setRot('leftUpperLeg', -0.45 * a * p, 0, 0.38 * a * Math.max(0, p));
+        setRot('rightUpperLeg', 0.45 * a * p, 0, -0.38 * a * Math.max(0, p));
+        setTorso(0.24 * a * Math.cos(t * 2.4), 0, 0);
+      } else if (activeMotion === 'jump') {
+        const u = (t * 0.95) % 1;
+        let crouch = 0, air = 0;
+        if (u < 0.25) crouch = Math.sin((u / 0.25) * Math.PI);
+        else if (u < 0.75) air = Math.sin(((u - 0.25) / 0.5) * Math.PI);
+        else crouch = 0.65 * Math.sin(((u - 0.75) / 0.25) * Math.PI);
+        setHipsOffset(0, legUnit * (0.48 * air * a - 0.26 * crouch * a), 0);
+        setRot('hips', 0.24 * crouch - 0.12 * air, 0, 0);
+        setTorso(0.28 * crouch - 0.22 * air * a, 0, 0);
+        setRot('leftUpperArm', 0.45 * crouch, -0.25 * air, -1.05 + 2.15 * air * a);
+        setRot('rightUpperArm', 0.45 * crouch, 0.25 * air, 1.05 - 2.15 * air * a);
+        setRot('leftUpperLeg', -0.95 * crouch * a - 0.25 * air * a, 0, 0.22 * air * a);
+        setRot('leftLowerLeg', 1.45 * crouch * a + 1.35 * air * a, 0, 0);
+        setRot('rightUpperLeg', -0.95 * crouch * a - 0.25 * air * a, 0, -0.22 * air * a);
+        setRot('rightLowerLeg', 1.45 * crouch * a + 1.35 * air * a, 0, 0);
+      } else if (activeMotion === 'dance_idol') {
+        const beat = t * 4.4, bounce = Math.abs(Math.sin(beat)), sway = Math.sin(beat * 0.5), groove = Math.sin(beat);
+        setHipsOffset(legUnit * 0.18 * sway * a, -legUnit * 0.16 * (1 - bounce) * a, 0);
+        setRot('hips', 0.06 * (1 - bounce), 0.26 * groove * a, 0.20 * sway * a);
+        setTorso(0.10 * Math.cos(beat * 2) * a, -0.24 * groove * a, -0.26 * sway * a);
+        setHeadNeck(0.14 * Math.sin(beat * 2) * a, 0.22 * Math.cos(beat * 0.5) * a, 0.26 * sway * a);
+        setRot('leftUpperArm', 0, -0.45 - 0.38 * Math.cos(beat) * a, 0.15 + 0.85 * groove * a);
+        setRot('leftLowerArm', 0, -0.55 - 0.35 * Math.cos(beat) * a, 0.55 + 0.45 * Math.sin(beat + 0.6) * a);
+        setRot('rightUpperArm', 0, 0.45 + 0.38 * Math.cos(beat) * a, -0.15 + 0.85 * groove * a);
+        setRot('rightLowerArm', 0, 0.55 + 0.35 * Math.cos(beat) * a, -0.55 + 0.45 * Math.sin(beat + 0.6) * a);
+        setRot('leftUpperLeg', -0.32 * (1 - bounce) * a - 0.35 * Math.max(0, sway) * a, 0, 0.12 + 0.16 * Math.max(0, sway) * a);
+        setRot('leftLowerLeg', 0.58 * (1 - bounce) * a + 0.95 * Math.max(0, sway) * a, 0, 0);
+        setRot('rightUpperLeg', -0.32 * (1 - bounce) * a - 0.35 * Math.max(0, -sway) * a, 0, -0.12 - 0.16 * Math.max(0, -sway) * a);
+        setRot('rightLowerLeg', 0.58 * (1 - bounce) * a + 0.95 * Math.max(0, -sway) * a, 0, 0);
+      } else if (activeMotion === 'dance_spin') {
+        const spin = t * 2.5, grace = 0.5 + 0.5 * Math.sin(t * 1.4), lift = Math.max(0, Math.sin(t * 1.4));
+        setHipsOffset(0, legUnit * 0.08 * grace * a, 0);
+        setRot('hips', 0, spin, 0.06 * Math.cos(t * 1.4));
+        setTorso(-0.12 * grace * a, 0, 0.16 * Math.cos(t * 1.4) * a);
+        setRot('leftUpperArm', 0, -0.35 - 0.15 * grace, 0.20 + 0.85 * grace * a);
+        setRot('leftLowerArm', 0, -0.62, 0.72 * grace * a);
+        setRot('rightUpperArm', 0, 0.35 + 0.15 * grace, -0.20 - 0.85 * grace * a);
+        setRot('rightLowerArm', 0, 0.62, -0.72 * grace * a);
+        setRot('rightUpperLeg', -0.82 * lift * a, 0, -0.48 * lift * a);
+        setRot('rightLowerLeg', 1.45 * lift * a, 0, 0);
+        setRot('leftUpperLeg', -0.14 * (1 - lift), 0, 0.05);
+        setRot('leftLowerLeg', 0.24 * (1 - lift), 0, 0);
+      } else if (activeMotion === 'dance_groove') {
+        const g = t * 3.8, beat2 = Math.sin(g * 2), side = Math.sin(g);
+        setHipsOffset(legUnit * 0.24 * side * a, -legUnit * (0.20 + 0.11 * beat2) * a, 0);
+        setRot('hips', 0.14 + 0.08 * beat2 * a, 0.42 * side * a, 0.12 * side * a);
+        setTorso(0.20 * beat2 * a, -0.48 * side * a, -0.24 * Math.cos(g) * a);
+        setRot('leftUpperArm', -0.18, -0.82 - 0.55 * Math.cos(g) * a, -0.35 + 0.58 * side * a);
+        setRot('leftLowerArm', 0, -1.32 + 0.58 * beat2 * a, -0.25 * side);
+        setRot('rightUpperArm', -0.18, 0.82 - 0.55 * Math.cos(g) * a, 0.35 + 0.58 * side * a);
+        setRot('rightLowerArm', 0, 1.32 - 0.58 * beat2 * a, -0.25 * side);
+        setRot('leftUpperLeg', -0.52 - 0.24 * beat2 * a, 0, 0.28 + 0.14 * side * a);
+        setRot('leftLowerLeg', 0.88 + 0.36 * beat2 * a, 0, 0);
+        setRot('rightUpperLeg', -0.52 - 0.24 * beat2 * a, 0, -0.28 + 0.14 * side * a);
+        setRot('rightLowerLeg', 0.88 + 0.36 * beat2 * a, 0, 0);
+      }
+    }
+
+    function updateMetersUI() {
+      for (const vName of ['aa', 'ih', 'ou', 'ee', 'oh']) {
+        const row = document.querySelector(`#vowel-meters .meter-row[data-v="${vName}"]`);
+        const val = manualVowel ? (manualVowel === vName ? 1 : 0) : smoothed[vName];
+        row.querySelector('.meter-fill').style.width = `${(val * 100).toFixed(1)}%`;
+        row.querySelector('.meter-val').textContent = val.toFixed(2);
+      }
+      const eyeLVal = manualBlinkOverride !== null ? manualBlinkOverride : smoothed.blinkLeft;
+      const eyeRVal = manualBlinkOverride !== null ? manualBlinkOverride : smoothed.blinkRight;
+      const elL = document.getElementById('eye-meter-l');
+      const elR = document.getElementById('eye-meter-r');
+      elL.querySelector('.meter-fill').style.width = `${(eyeLVal * 100).toFixed(1)}%`;
+      elL.querySelector('.meter-val').textContent = eyeLVal.toFixed(2);
+      elR.querySelector('.meter-fill').style.width = `${(eyeRVal * 100).toFixed(1)}%`;
+      elR.querySelector('.meter-val').textContent = eyeRVal.toFixed(2);
+      document.getElementById('eye-calib-info').textContent =
+        `眼睛基线 L=${baseline.eyeLeft.toFixed(2)}, R=${baseline.eyeRight.toFixed(2)}（原始 L=${latestRaw.eyeLeft.toFixed(2)}, R=${latestRaw.eyeRight.toFixed(2)}）· 坐姿：${bodyCalib.calibrated ? '已校准' : '未校准'}`;
+    }
+
+    // --- UI EVENTS ---
+    document.querySelectorAll('.tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
+        document.querySelectorAll('.tab-content').forEach((c) => c.classList.remove('active'));
+        tab.classList.add('active');
+        document.getElementById(tab.dataset.tab).classList.add('active');
+      });
+    });
+
+    document.getElementById('file-input').addEventListener('change', (e) => {
+      if (e.target.files?.[0]) loadVrmFile(e.target.files[0]);
+      e.target.value = '';
+    });
+    document.addEventListener('dragenter', (e) => {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    });
+    document.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    });
+    document.addEventListener('drop', (e) => {
+      e.preventDefault();
+      const file = e.dataTransfer?.files?.[0];
+      if (file) loadVrmFile(file);
+    });
+
+    document.getElementById('btn-cam').addEventListener('click', toggleWebcam);
+    document.getElementById('btn-reset-cam').addEventListener('click', () => {
+      if (currentVrm) frameModel(currentVrm, document.getElementById('chk-body').checked || activeMotion !== 'relaxed');
+    });
+    document.getElementById('btn-skel').addEventListener('click', (e) => {
+      e.currentTarget.classList.toggle('active');
+      if (skelHelper) skelHelper.visible = e.currentTarget.classList.contains('active');
+    });
+    document.getElementById('btn-wire').addEventListener('click', (e) => {
+      wireframeOn = !wireframeOn;
+      e.currentTarget.classList.toggle('active', wireframeOn);
+      setWireframe(wireframeOn);
+    });
+    document.getElementById('btn-grid').addEventListener('click', (e) => {
+      gridHelper.visible = !gridHelper.visible;
+      e.currentTarget.classList.toggle('active', gridHelper.visible);
+    });
+    document.getElementById('btn-bg').addEventListener('click', () => {
+      bgIdx = (bgIdx + 1) % bgColors.length;
+      scene.background = new THREE.Color(bgColors[bgIdx]);
+    });
+
+    document.getElementById('chk-mirror').addEventListener('change', (e) => {
+      videoEl.classList.toggle('no-mirror', !e.target.checked);
+      poseCanvas.classList.toggle('no-mirror', !e.target.checked);
+    });
+
+    document.getElementById('chk-body').addEventListener('change', async (e) => {
+      const on = e.target.checked;
+      document.getElementById('body-status-hint').style.display = on ? 'block' : 'none';
+      if (on) {
+        if (!poseLandmarker) await initPoseLandmarker();
+        if (currentVrm) frameModel(currentVrm, true);
+      } else {
+        poseCtx.clearRect(0, 0, poseCanvas.width, poseCanvas.height);
+      }
+    });
+
+    // Eye, mouth & neutral sitting posture calibration buttons
+    const calibEye = () => {
+      baseline.eyeLeft = latestRaw.eyeLeft;
+      baseline.eyeRight = latestRaw.eyeRight;
+      statusPill.textContent = `已校准静止眼睛 (L=${baseline.eyeLeft.toFixed(2)}, R=${baseline.eyeRight.toFixed(2)})`;
+    };
+    const calibMouth = () => {
+      baseline.jawOpen = latestRaw.jawOpen;
+      baseline.pucker = latestRaw.pucker;
+      baseline.funnel = latestRaw.funnel;
+      baseline.wide = latestRaw.wide;
+      statusPill.textContent = `已校准闭嘴基线 (jaw=${baseline.jawOpen.toFixed(2)}, pucker=${baseline.pucker.toFixed(2)})`;
+    };
+    const calibBody = () => {
+      bodyCalib.torsoInv.copy(latestRawTorsoQuat).invert();
+      bodyCalib.calibrated = true;
+      baseline.headPitch = latestRaw.headPitch;
+      baseline.headYaw = latestRaw.headYaw;
+      baseline.headRoll = latestRaw.headRoll;
+      statusPill.textContent = '已校准端正坐姿与头部零点（端坐即为直立）';
+    };
+    document.getElementById('btn-calib-eye').addEventListener('click', calibEye);
+    document.getElementById('btn-calib-mouth').addEventListener('click', calibMouth);
+    document.getElementById('btn-calib-body').addEventListener('click', calibBody);
+    document.getElementById('btn-calib-all').addEventListener('click', () => {
+      calibMouth();
+      calibEye();
+      calibBody();
+      statusPill.textContent = `已完成眼+嘴+坐姿全校准 (eye L=${baseline.eyeLeft.toFixed(2)}, R=${baseline.eyeRight.toFixed(2)})`;
+    });
+    document.getElementById('btn-calib-reset').addEventListener('click', () => {
+      for (const k of Object.keys(baseline)) baseline[k] = 0;
+      bodyCalib.torsoInv.identity();
+      bodyCalib.calibrated = false;
+      statusPill.textContent = '已重置所有校准基线（眼+嘴+坐姿）';
+    });
+
+    const bindSlider = (id, valId, fmt) => {
+      const el = document.getElementById(id);
+      el.addEventListener('input', () => { document.getElementById(valId).textContent = fmt(Number(el.value)); });
+    };
+    bindSlider('sl-gain', 'val-gain', (v) => `${(v / 100).toFixed(2)}x`);
+    bindSlider('sl-smooth', 'val-smooth', (v) => (v / 100).toFixed(2));
+    bindSlider('sl-deadzone', 'val-deadzone', (v) => (v / 100).toFixed(2));
+    bindSlider('sl-head', 'val-head', (v) => `${v}%`);
+
+    // Manual press-and-hold vowel test buttons
+    document.querySelectorAll('#manual-vowels .btn').forEach((btn) => {
+      const start = () => { manualVowel = btn.dataset.v; btn.classList.add('active'); };
+      const stop = () => { if (manualVowel === btn.dataset.v) manualVowel = null; btn.classList.remove('active'); };
+      btn.addEventListener('pointerdown', start);
+      btn.addEventListener('pointerup', stop);
+      btn.addEventListener('pointerleave', stop);
+    });
+
+    // Preset motion buttons
+    document.querySelectorAll('#motion-buttons .btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeMotion = btn.dataset.motion;
+        motionTime = 0;
+        document.querySelectorAll('#motion-buttons .btn').forEach((b) => b.classList.toggle('active', b === btn));
+        // If body tracking was on, disable it so preset motion plays cleanly
+        const bodyChk = document.getElementById('chk-body');
+        if (bodyChk.checked) {
+          bodyChk.checked = false;
+          document.getElementById('body-status-hint').style.display = 'none';
+          poseCtx.clearRect(0, 0, poseCanvas.width, poseCanvas.height);
+        }
+        if (currentVrm && ['sit', 'prone', 'peek', 'bow', 'jump', 'stretch', 'dance_idol', 'dance_spin', 'dance_groove'].includes(activeMotion)) {
+          frameModel(currentVrm, true);
+        }
+      });
+    });
+
+    document.getElementById('btn-pause-motion').addEventListener('click', (e) => {
+      motionPaused = !motionPaused;
+      e.currentTarget.textContent = motionPaused ? '▶️ 继续播放' : '⏸️ 暂停定格';
+      e.currentTarget.classList.toggle('active', motionPaused);
+    });
+    document.getElementById('motion-speed').addEventListener('input', (e) => {
+      motionSpeed = Number(e.target.value) / 100;
+      document.getElementById('motion-speed-val').textContent = `${motionSpeed.toFixed(1)}x`;
+    });
+    document.getElementById('motion-amp').addEventListener('input', (e) => {
+      motionAmp = Number(e.target.value) / 100;
+      document.getElementById('motion-amp-val').textContent = `${e.target.value}%`;
+    });
+
+    // Manual half-blink override slider
+    const slManualBlink = document.getElementById('sl-manual-blink');
+    slManualBlink.addEventListener('input', () => {
+      manualBlinkOverride = Number(slManualBlink.value) / 100;
+      document.getElementById('val-manual-blink').textContent = manualBlinkOverride.toFixed(2);
+    });
+    document.getElementById('btn-clear-manual-blink').addEventListener('click', () => {
+      manualBlinkOverride = null;
+      slManualBlink.value = '0';
+      document.getElementById('val-manual-blink').textContent = '自动';
+    });
+
+    function resetAllMotions() {
+      // 1) Reset preset motion back to neutral relaxed standing
+      activeMotion = 'relaxed';
+      motionTime = 0;
+      motionPaused = false;
+      motionSpeed = 1.0;
+      motionAmp = 1.0;
+      const pauseBtn = document.getElementById('btn-pause-motion');
+      pauseBtn.textContent = '⏸️ 暂停定格';
+      pauseBtn.classList.remove('active');
+      document.getElementById('motion-speed').value = '100';
+      document.getElementById('motion-speed-val').textContent = '1.0x';
+      document.getElementById('motion-amp').value = '100';
+      document.getElementById('motion-amp-val').textContent = '100%';
+      document.querySelectorAll('#motion-buttons .btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.motion === 'relaxed');
+      });
+
+      // 2) Turn off body capture & clear body quaternions + overlay
+      const bodyChk = document.getElementById('chk-body');
+      bodyChk.checked = false;
+      document.getElementById('body-status-hint').style.display = 'none';
+      poseCtx.clearRect(0, 0, poseCanvas.width, poseCanvas.height);
+      for (const b of bodyBones) bodyQuats[b].identity();
+
+      // 3) Clear manual vowel & blink overrides and zero smoothed outputs
+      manualVowel = null;
+      document.querySelectorAll('#manual-vowels .btn').forEach((b) => b.classList.remove('active'));
+      manualBlinkOverride = null;
+      slManualBlink.value = '0';
+      document.getElementById('val-manual-blink').textContent = '自动';
+      for (const k of Object.keys(smoothed)) smoothed[k] = 0;
+
+      // 4) Reset VRM bones & expressions immediately
+      if (currentVrm) {
+        resetPoseCompletely(currentVrm);
+        if (currentVrm.expressionManager) {
+          for (const ex of currentVrm.expressionManager.expressions) {
+            currentVrm.expressionManager.setValue(ex.expressionName, 0);
+          }
+        }
+        updateProceduralMotion(currentVrm, 0);
+      }
+      statusPill.textContent = '已重置所有动作与姿势（回到自然站姿）';
+    }
+    document.getElementById('btn-reset-all-motions').addEventListener('click', resetAllMotions);
+    document.getElementById('btn-reset-all-motions-2').addEventListener('click', resetAllMotions);
+
+    // --- RENDER LOOP ---
+    const clock = new THREE.Clock();
+    let frameCount = 0;
+    let fpsTimer = performance.now();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const alpha = 1.0 - Number(document.getElementById('sl-smooth').value) / 100;
+      const useBody = document.getElementById('chk-body').checked;
+
+      // 1) Run MediaPipe Face & optional Pose tracking
+      if (trackingActive && videoEl.readyState >= 2 && videoEl.currentTime !== lastVideoTime) {
+        lastVideoTime = videoEl.currentTime;
+        const nowMs = performance.now();
+
+        frameCount++;
+        if (nowMs - fpsTimer > 500) {
+          trackFpsEl.textContent = `追踪 ${Math.round((frameCount * 1000) / (nowMs - fpsTimer))} FPS`;
+          frameCount = 0;
+          fpsTimer = nowMs;
+        }
+
+        if (faceLandmarker) {
+          const res = faceLandmarker.detectForVideo(videoEl, nowMs);
+          if (res.faceBlendshapes?.length > 0) {
+            faceStateBadge.className = 'badge ok';
+            faceStateBadge.textContent = '已锁定人脸';
+            const bsMap = new Map();
+            for (const c of res.faceBlendshapes[0].categories) bsMap.set(c.categoryName, c.score);
+            const t = computeFaceTargets(bsMap, res.facialTransformationMatrixes?.[0]);
+            for (const k of Object.keys(smoothed)) smoothed[k] += (t[k] - smoothed[k]) * alpha;
+          } else {
+            faceStateBadge.className = 'badge warn';
+            faceStateBadge.textContent = '未检测到人脸';
+          }
+        }
+
+        if (useBody && poseLandmarker) {
+          const pres = poseLandmarker.detectForVideo(videoEl, nowMs);
+          if (pres.worldLandmarks?.length > 0) {
+            solvePoseToBodyQuats(pres.worldLandmarks[0], pres.landmarks?.[0], Math.max(0.18, alpha * 0.75));
+          }
+        }
+      }
+
+      // 2) Apply body motion OR body capture + head tracking + face expressions
+      if (currentVrm) {
+        if (useBody && trackingActive && poseLandmarker) {
+          resetPoseCompletely(currentVrm);
+          applyBodyQuatsToVrm(currentVrm);
+        } else {
+          if (!motionPaused) motionTime += dt * motionSpeed;
+          updateProceduralMotion(currentVrm, motionTime);
+        }
+
+        // Overlay webcam head rotation when enabled & tracking (unless doing headshake/prone/spin)
+        const useHead = document.getElementById('chk-head').checked;
+        if (useHead && trackingActive && (useBody || activeMotion === 'relaxed' || activeMotion === 'tpose' || activeMotion === 'idle')) {
+          const s = currentVrm.meta?.metaVersion === '0' ? -1 : 1;
+          const headGain = Number(document.getElementById('sl-head').value) / 100;
+          const headNode = currentVrm.humanoid?.getNormalizedBoneNode('head');
+          const neckNode = currentVrm.humanoid?.getNormalizedBoneNode('neck');
+          const p = smoothed.headPitch * headGain;
+          const y = smoothed.headYaw * headGain;
+          const r = smoothed.headRoll * headGain;
+          if (neckNode && headNode) {
+            neckNode.rotation.set(s * p * 0.35, y * 0.35, s * r * 0.35);
+            headNode.rotation.set(s * p * 0.65, y * 0.65, s * r * 0.65);
+          } else if (headNode) {
+            headNode.rotation.set(s * p, y, s * r);
+          }
+        }
+
+        const em = currentVrm.expressionManager;
+        if (em) {
+          const useMouth = document.getElementById('chk-mouth').checked;
+          const useBlink = document.getElementById('chk-blink').checked;
+          const useGaze = document.getElementById('chk-gaze').checked;
+
+          for (const vName of ['aa', 'ih', 'ou', 'ee', 'oh']) {
+            const val = manualVowel ? (manualVowel === vName ? 1.0 : 0.0) : (useMouth ? smoothed[vName] : 0.0);
+            em.setValue(vName, val);
+          }
+
+          const hasLRBlink = (em.getExpression('blinkLeft')?._binds?.length || 0) > 0 ||
+                             (em.getExpression('blinkRight')?._binds?.length || 0) > 0;
+          const bL = manualBlinkOverride !== null ? manualBlinkOverride : (useBlink ? smoothed.blinkLeft : 0);
+          const bR = manualBlinkOverride !== null ? manualBlinkOverride : (useBlink ? smoothed.blinkRight : 0);
+          if (hasLRBlink) {
+            em.setValue('blinkLeft', bL);
+            em.setValue('blinkRight', bR);
+          } else {
+            em.setValue('blink', 0.5 * (bL + bR));
+          }
+
+          if (useGaze && trackingActive) {
+            em.setValue('lookUp', smoothed.lookUp);
+            em.setValue('lookDown', smoothed.lookDown);
+            em.setValue('lookLeft', smoothed.lookLeft);
+            em.setValue('lookRight', smoothed.lookRight);
+          } else {
+            em.setValue('lookUp', 0); em.setValue('lookDown', 0);
+            em.setValue('lookLeft', 0); em.setValue('lookRight', 0);
+          }
+        }
+
+        currentVrm.update(dt);
+      }
+
+      updateMetersUI();
+      renderer.render(scene, camera);
+    }
+    animate();
+
+      function resizeViewport() {
+        const w = Math.max(1, viewport.clientWidth);
+        const h = Math.max(1, viewport.clientHeight);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h);
+      }
+
+      const btnToggleTop = document.getElementById('btn-toggle-top');
+      const topbarEl = document.getElementById('topbar');
+      btnToggleTop.addEventListener('click', () => {
+        const collapsed = topbarEl.classList.toggle('collapsed');
+        btnToggleTop.textContent = collapsed ? '▼' : '▲';
+        btnToggleTop.classList.toggle('is-collapsed', collapsed);
+      });
+
+      const btnToggleSidebar = document.getElementById('btn-toggle-sidebar');
+      const sidebarEl = document.getElementById('sidebar');
+      btnToggleSidebar.addEventListener('click', () => {
+        const collapsed = sidebarEl.classList.toggle('collapsed');
+        btnToggleSidebar.textContent = collapsed ? '◀' : '▶';
+        btnToggleSidebar.classList.toggle('is-collapsed', collapsed);
+      });
+
+      window.addEventListener('resize', resizeViewport);
+  </script>
+</body>
+</html>
