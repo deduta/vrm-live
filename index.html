@@ -139,6 +139,20 @@
       display: none;
     }
     #cam-preview-wrap.visible { display: block; }
+    #cam-preview-wrap.hidden-preview {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .cam-hide-btn {
+      background: rgba(255,255,255,0.08);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 5px;
+      font-size: 10.5px;
+      padding: 1px 6px;
+      cursor: pointer;
+    }
+    .cam-hide-btn:hover { color: var(--text); border-color: var(--accent); }
     .cam-stage { position: relative; width: 100%; background: #000; }
     #webcam-video {
       width: 100%;
@@ -427,7 +441,10 @@
       </div>
       <div class="cam-caption">
         <span id="track-fps">追踪未启动</span>
-        <span id="face-state" class="badge warn">未检测到人脸</span>
+        <div style="display:flex;align-items:center;gap:5px;">
+          <span id="face-state" class="badge warn">未检测到人脸</span>
+          <button class="cam-hide-btn" id="btn-hide-cam-mini" type="button" title="隐藏预览小窗（追踪继续运行）">隐藏</button>
+        </div>
       </div>
     </div>
 
@@ -471,6 +488,7 @@
           <label class="toggle-item"><input type="checkbox" id="chk-body" /> 🧍 身体姿态捕捉</label>
           <label class="toggle-item"><input type="checkbox" id="chk-mirror" checked /> 🪞 画面镜像</label>
           <label class="toggle-item" style="grid-column:span 2;"><input type="checkbox" id="chk-norm" checked /> 🛡️ 防口型叠加爆炸（总权重 ≤ 1.0）</label>
+          <label class="toggle-item" style="grid-column:span 2;"><input type="checkbox" id="chk-hide-cam" /> 🙈 隐藏摄像头预览小窗（不影响后台追踪）</label>
         </div>
         <div class="hint" id="body-status-hint" style="margin:7px 0 0;display:none;">
           🧍 身体捕捉已开启：优先追踪肩/肘/手/躯干（下肢在画面内可见时同步追踪）；开启身体捕捉时将自动接管骨骼，覆盖预设动作。
@@ -1025,6 +1043,7 @@
         poseCanvas.width = videoEl.videoWidth || 640;
         poseCanvas.height = videoEl.videoHeight || 480;
         camWrap.classList.add('visible');
+        camWrap.classList.toggle('hidden-preview', document.getElementById('chk-hide-cam').checked);
         trackingActive = true;
         btn.className = 'btn danger';
         btn.textContent = '⏹️ 关闭摄像头';
@@ -1533,6 +1552,16 @@
     document.getElementById('chk-mirror').addEventListener('change', (e) => {
       videoEl.classList.toggle('no-mirror', !e.target.checked);
       poseCanvas.classList.toggle('no-mirror', !e.target.checked);
+    });
+
+    const chkHideCam = document.getElementById('chk-hide-cam');
+    function syncCamPreviewVisibility() {
+      camWrap.classList.toggle('hidden-preview', chkHideCam.checked);
+    }
+    chkHideCam.addEventListener('change', syncCamPreviewVisibility);
+    document.getElementById('btn-hide-cam-mini').addEventListener('click', () => {
+      chkHideCam.checked = true;
+      syncCamPreviewVisibility();
     });
 
     document.getElementById('chk-body').addEventListener('change', async (e) => {
