@@ -1140,7 +1140,7 @@
         const e = new THREE.Euler().setFromRotationMatrix(m, 'YXZ');
         const rawPitch = e.x;
         const rawYaw = mirror ? -e.y : e.y;
-        const rawRoll = mirror ? e.z : -e.z;
+        const rawRoll = mirror ? -e.z : e.z;
         latestRaw.headPitch = rawPitch;
         latestRaw.headYaw = rawYaw;
         latestRaw.headRoll = rawRoll;
